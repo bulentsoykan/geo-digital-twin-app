@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Digital Twin with Cesium</title>
+
+    <!-- CesiumJS Library -->
+    <script src="https://cesium.com/downloads/cesiumjs/releases/1.119/Build/Cesium/Cesium.js"></script>
+    <link href="https://cesium.com/downloads/cesiumjs/releases/1.119/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+
+    <!-- Tailwind CSS for styling the UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Google Fonts for a clean look -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+
+    <style>
+        /* Custom styles to ensure Cesium and UI coexist nicely */
+        html, body, #cesiumContainer {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+        }
+        /* Style for the Cesium credit container to make it less intrusive */
+        .cesium-viewer-bottom {
+            display: none !important; /* Hiding default credits for a cleaner look, but ensure you comply with Cesium's attribution requirements */
+        }
+    </style>
+</head>
+<body class="bg-gray-900">
+
+    <!-- The main container for the Cesium Viewer -->
+    <div id="cesiumContainer" class="absolute inset-0"></div>
+
+    <!-- UI Panel for displaying Digital Twin information -->
+    <div id="infoPanel" class="absolute top-4 right-4 bg-white/80 backdrop-blur-sm rounded-lg shadow-2xl p-6 w-full max-w-sm transition-transform duration-300 translate-x-full">
+        <div class="flex justify-between items-center mb-4">
+            <h2 class="text-xl font-bold text-gray-800">Building Information</h2>
+            <button id="closePanelBtn" class="text-gray-500 hover:text-gray-800">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+            </button>
+        </div>
+        <div id="infoContent" class="space-y-3">
+            <p class="text-gray-600">Click on a building to see its details.</p>
+        </div>
+    </div>
+    
+    <!-- Loading Indicator -->
+    <div id="loadingIndicator" class="absolute inset-0 bg-gray-900/70 flex flex-col items-center justify-center z-50 text-center">
+        <div class="w-16 h-16 border-4 border-dashed rounded-full animate-spin border-sky-400"></div>
+        <p class="text-white text-lg mt-4">Loading Digital Twin...</p>
+    </div>
+
+
+    <script>
+        // --- CONFIGURATION ---
+        // FIX: The 401 error means the access token is invalid. 
+        // You must create your own Cesium ION account and get your own access token.
+        // The default token below is for demonstration purposes and is likely expired or invalid.
+        // 1. Go to https://cesium.com/ion/
+        // 2. Create a free account.
+        // 3. Go to the "Access Tokens" page.
+        // 4. Use the "Default" token or create a new one.
+        // 5. Copy the token and paste it below, replacing the placeholder.
+        Cesium.Ion.defaultAccessToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiIwMTlmNTE4Yy01M2MyLTQ2MTItOTM5Yi0xYTI4NDdiZWJjNmUiLCJpZCI6MjIzMzM3LCJpYXQiOjE3NTU1NzAzMDR9.2ImSD6cyY4GYBy_0i1zaQ_4F2FkbOpQ2ZMvzSjNkGzY';
+
+        // --- UI ELEMENT REFERENCES ---
+        const infoPanel = document.getElementById('infoPanel');
+        const infoContent = document.getElementById('infoContent');
+        const closePanelBtn = document.getElementById('closePanelBtn');
+        const loadingIndicator = document.getElementById('loadingIndicator');
+
+        // --- INITIALIZATION ---
+        // Initialize the Cesium Viewer in the 'cesiumContainer' div.
+        const viewer = new Cesium.Viewer('cesiumContainer', {
+            terrain: Cesium.Terrain.fromWorldTerrain(),
+            infoBox: false, // Disable the default info box
+            selectionIndicator: false, // Disable the default selection indicator
+            animation: false, // Disable animation widget
+            timeline: false, // Disable timeline widget
+            homeButton: false, // Disable home button
+            geocoder: false, // Disable geocoder widget
+            sceneModePicker: false, // Disable scene mode picker
+            baseLayerPicker: false, // Disable base layer picker
+            navigationHelpButton: false, // Disable navigation help button
+        });
+
+        // Improve visual quality by enabling order-independent translucency
+        viewer.scene.postProcessStages.fxaa.enabled = true;
+        viewer.scene.globe.depthTestAgainstTerrain = true;
+
+        // --- 3D TILESET (THE DIGITAL TWIN MODEL) ---
+        let tileset;
+        let highlightedFeature = null;
+
+        async function loadTileset() {
+            try {
+                // Load the OpenStreetMap Buildings dataset from Cesium ION.
+                tileset = await Cesium.createOsmBuildingsAsync();
+                viewer.scene.primitives.add(tileset);
+
+                // Once the tileset is ready, fly the camera to its location.
+                await viewer.zoomTo(tileset);
+                
+                // Hide loading indicator
+                loadingIndicator.style.display = 'none';
+
+            } catch (error) {
+                console.error(`Error loading tileset: ${error}`);
+                // FIX: Provide a more helpful error message in the UI for token errors.
+                let errorMessage = 'Failed to load the 3D model.';
+                if (error.statusCode === 401) {
+                    errorMessage = 'Failed to load model due to an invalid Cesium ION Access Token. Please get a new token from cesium.com and replace the placeholder in the script.';
+                }
+                loadingIndicator.innerHTML = `<div class="p-4"><p class="text-red-400 text-lg font-semibold">Error</p><p class="text-white">${errorMessage}</p></div>`;
+            }
+        }
+        
+        loadTileset();
+
+        // --- INTERACTIVITY ---
+
+        // Function to highlight a selected feature
+        function highlightFeature(feature) {
+            // If there's a previously highlighted feature, reset its color
+            if (highlightedFeature) {
+                highlightedFeature.color = Cesium.Color.WHITE;
+            }
+            // Highlight the new feature
+            if (feature) {
+                feature.color = Cesium.Color.AQUAMARINE.withAlpha(0.8);
+                highlightedFeature = feature;
+            } else {
+                highlightedFeature = null;
+            }
+        }
+
+        // Function to update the information panel
+        function updateInfoPanel(feature) {
+            if (feature) {
+                let contentHtml = '';
+                const properties = feature.getPropertyIds();
+                
+                if (properties.length > 0) {
+                     contentHtml += `
+                        <div class="border-l-4 border-sky-500 pl-3">
+                            <p class="font-semibold text-gray-700">Building ID</p>
+                            <p class="text-gray-900">${feature.featureId || 'N/A'}</p>
+                        </div>
+                    `;
+                    properties.forEach(propId => {
+                        // We only show a few interesting properties for this demo
+                        if (['name', 'building', 'addr:street', 'addr:housenumber'].includes(propId)) {
+                            contentHtml += `
+                                <div class="border-l-4 border-sky-500 pl-3">
+                                    <p class="font-semibold text-gray-700">${propId.replace('addr:', '')}</p>
+                                    <p class="text-gray-900">${feature.getProperty(propId)}</p>
+                                </div>
+                            `;
+                        }
+                    });
+                } else {
+                    contentHtml = '<p class="text-gray-600">No detailed properties available for this feature.</p>';
+                }
+
+                infoContent.innerHTML = contentHtml;
+                infoPanel.classList.remove('translate-x-full');
+            } else {
+                infoPanel.classList.add('translate-x-full');
+            }
+        }
+
+        // Set up a handler for mouse click events on the Cesium canvas.
+        const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+        handler.setInputAction(function (movement) {
+            // Pick the feature at the clicked position.
+            const pickedFeature = viewer.scene.pick(movement.position);
+
+            if (Cesium.defined(pickedFeature)) {
+                highlightFeature(pickedFeature);
+                updateInfoPanel(pickedFeature);
+            } else {
+                // If no feature is clicked, hide the panel and remove highlight
+                highlightFeature(null);
+                updateInfoPanel(null);
+            }
+        }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
+        // --- UI EVENT LISTENERS ---
+        closePanelBtn.addEventListener('click', () => {
+            infoPanel.classList.add('translate-x-full');
+            highlightFeature(null); // Also remove highlight when panel is closed
+        });
+
+    </script>
+
+</body>
+</html>
